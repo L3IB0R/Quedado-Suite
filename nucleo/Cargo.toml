@@ -1,0 +1,19 @@
+[package]
+name = "nucleo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Núcleo compartido de la suite Quedado: temas, rutas, hora y puente con Android."
+
+[dependencies]
+egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+jni = "0.21"
+ndk-context = "0.1"

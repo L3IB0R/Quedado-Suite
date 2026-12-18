@@ -1,0 +1,73 @@
+[package]
+name = "quedado-launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Launcher de texto de la suite Quedado: pocas apps, mucha RAM libre."
+
+[lib]
+name = "quedado_launcher"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "quedado-launcher"
+path = "src/main.rs"
+
+[dependencies]
+nucleo.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["x11", "wayland"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["android-native-activity"] }
+android-activity = { version = "0.6", features = ["native-activity"] }
+jni = "0.21"
+ndk-context = "0.1"
+
+# --------------------------------------------------------------------------
+# Empaquetado Android (lo usa `cargo apk`).
+# --------------------------------------------------------------------------
+[package.metadata.android]
+package = "com.akaomi.quedado.launcher"
+apk_name = "QuedadoLauncher"
+resources = "res"
+build_targets = ["aarch64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 29
+target_sdk_version = 34
+
+# Para ver las apps instaladas en Android 11+ sin pedir QUERY_ALL_PACKAGES:
+# basta declarar que buscamos apps con actividad LAUNCHER.
+[package.metadata.android.queries]
+[[package.metadata.android.queries.intent]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]
+
+[package.metadata.android.application]
+label = "Quedado Launcher"
+icon = "@mipmap/ic_launcher"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+
+[package.metadata.android.application.activity]
+config_changes = "orientation|keyboardHidden|screenSize"
+exported = true
+launch_mode = "singleTask"
+
+# Ser la pantalla de inicio: HOME + DEFAULT.
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.HOME", "android.intent.category.DEFAULT"]
+
+# Abrirse también desde el cajón de otros launchers.
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]

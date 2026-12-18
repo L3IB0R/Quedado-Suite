@@ -1,0 +1,61 @@
+# Quedado Suite
+
+Apps pequeñas para Android con el mismo enfoque que [Quedado](https://github.com/L3IB0R/Quedado):
+**pocos datos, poca RAM, cero rastreo**. Cada app es un APK propio que comparte el
+núcleo de la suite (`nucleo`) y, cuando lee páginas, el lector (`lector`).
+
+<p align="center"><em>Leer con los datos justos… y usar el teléfono con ellos.</em></p>
+
+## Apps
+
+| App | Paquete | Estado |
+| --- | --- | --- |
+| **Quedado Launcher** | `com.akaomi.quedado.launcher` | 0.1.0 — pantalla de inicio en texto puro |
+| Teclado | — | idea, prueba de concepto pendiente |
+| Mensajes / Teléfono | — | idea |
+
+### Quedado Launcher
+
+- Lista de apps en **texto puro**: sin iconos, sin widgets, sin pantalla de recientes.
+- **Buscador** inmediato (opcional), **fijadas** arriba y apertura con un toque.
+- Pulsación larga: abrir, fijar, información de la app, desinstalar.
+- Seis temas con contraste AA, letra de 13 a 32 pt, monoespaciada.
+- Solo pide lo justo: `<queries>` del manifiesto, sin permisos peligrosos.
+- Se puede usar como pantalla de inicio (HOME) además de como app normal.
+
+## Estructura
+
+```
+nucleo/          ajustes, temas, rutas, hora y puente JNI compartidos
+lector/          HTML → bloques de texto (sin CSS ni JavaScript)
+apps/launcher/   Quedado Launcher (APK propio)
+```
+
+## Compilar
+
+Escritorio (para probar la interfaz):
+
+```sh
+cargo run -p quedado-launcher
+```
+
+Android (con el NDK y `cargo-apk` instalados):
+
+```sh
+export JAVA_HOME=~/Android/jdk-21.0.13.1+2
+export ANDROID_HOME=~/Android/sdk
+export ANDROID_NDK_HOME=$HOME/Android/sdk/ndk/27.0.12077973
+export PATH="$JAVA_HOME/bin:$PATH"
+BIN=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+export CC_aarch64_linux_android=$BIN/aarch64-linux-android34-clang
+export AR_aarch64_linux_android=$BIN/llvm-ar
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android34-clang
+cargo apk build -p quedado-launcher --lib --release --target aarch64-linux-android
+```
+
+La firma del APK se configura solo en la copia local de quien compila; el
+keystore y su contraseña no se versionan.
+
+## Licencia
+
+MIT.

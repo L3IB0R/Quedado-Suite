@@ -1,0 +1,10 @@
+[package]
+name = "lector"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lector de HTML de la suite Quedado: texto limpio, sin CSS ni JavaScript."
+
+[dependencies]
+url.workspace = true
