@@ -6,6 +6,7 @@ use eframe::egui::{self, Align, Align2, FontId, Layout, RichText, Sense, Stroke,
 use nucleo::tema::{Paleta, Tema};
 
 use crate::ajustes::Ajustes;
+
 use crate::android::{self, App};
 
 pub struct LauncherApp {
@@ -38,7 +39,9 @@ impl LauncherApp {
             tema_aplicado: false,
             menu: false,
             elegida: None,
-            tenia_foco: false,
+            // La lista ya viene cargada de `new`: el primer foco no es una
+            // vuelta de otra app, así que no hace falta volver a listar.
+            tenia_foco: true,
         }
     }
 
@@ -110,56 +113,43 @@ impl LauncherApp {
             ui.add_space(8.0);
         }
 
-        // Fijadas: siempre arriba y en su orden.
-        let fijadas: Vec<App> = self
-            .ajustes
-            .favoritos
-            .iter()
-            .filter_map(|paq| self.apps.iter().find(|a| &a.paquete == paq).cloned())
-            .collect();
-        if !fijadas.is_empty() {
-            ui.label(RichText::new("Fijadas").size(letra * 0.78).color(p.tenue));
-            for app in fijadas {
-                let resp = fila_app(ui, &app.nombre, true, letra, &p);
-                if resp.clicked() {
-                    self.abrir(&app);
-                }
-                if resp.long_touched() || resp.secondary_clicked() {
-                    self.elegida = Some(app.clone());
-                }
-            }
-            ui.add_space(10.0);
-        }
-
+        // Fijadas y lista comparten un solo scroll: con muchas fijadas, la
+        // lista de «Todas» quedaba sin espacio y se salía del panel.
         let indices = filtrar(&self.apps, &self.filtro);
-        ui.label(
-            RichText::new(format!("Todas ({})", indices.len()))
-                .size(letra * 0.78)
-                .color(p.tenue),
-        );
-        if indices.is_empty() {
-            ui.add_space(10.0);
-            ui.label(
-                RichText::new("No hay apps que coincidan.")
-                    .size(letra)
-                    .color(p.tenue),
-            );
-        }
+        let filas = filas(&self.apps, &indices, &self.ajustes.favoritos);
         let alto_fila = letra * 2.3;
         let mut a_abrir: Option<usize> = None;
         let mut a_elegir: Option<usize> = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show_rows(ui, alto_fila, indices.len(), |ui, rango| {
-                for &i in &indices[rango] {
-                    let app = &self.apps[i];
-                    let fijada = self.ajustes.fijada(&app.paquete);
-                    let resp = fila_app(ui, &app.nombre, fijada, letra, &p);
-                    if resp.clicked() {
-                        a_abrir = Some(i);
-                    }
-                    if resp.long_touched() || resp.secondary_clicked() {
-                        a_elegir = Some(i);
+            .show_rows(ui, alto_fila, filas.len(), |ui, rango| {
+                for fila in &filas[rango] {
+                    match *fila {
+                        Fila::Encabezado(FilaEncabezado::Fijadas) => {
+                            fila_encabezado(ui, "Fijadas", letra, &p);
+                        }
+                        Fila::Encabezado(FilaEncabezado::Todas { total }) => {
+                            fila_encabezado(ui, &format!("Todas ({total})"), letra, &p);
+                        }
+                        Fila::Vacio => {
+                            let texto = if self.filtro.trim().is_empty() {
+                                "No se encontraron apps instaladas."
+                            } else {
+                                "No hay apps que coincidan."
+                            };
+                            fila_encabezado(ui, texto, letra, &p);
+                        }
+                        Fila::App(i) => {
+                            let app = &self.apps[i];
+                            let fijada = self.ajustes.fijada(&app.paquete);
+                            let resp = fila_app(ui, &app.nombre, fijada, letra, &p);
+                            if resp.clicked() {
+                                a_abrir = Some(i);
+                            }
+                            if resp.long_touched() || resp.secondary_clicked() {
+                                a_elegir = Some(i);
+                            }
+                        }
                     }
                 }
             });
@@ -169,16 +159,6 @@ impl LauncherApp {
         }
         if let Some(i) = a_elegir {
             self.elegida = Some(self.apps[i].clone());
-        }
-
-        if let Some((texto, cuando)) = &self.aviso {
-            if cuando.elapsed() > Duration::from_secs(3) {
-                self.aviso = None;
-            } else {
-                ui.ctx().request_repaint_after(Duration::from_millis(200));
-                ui.add_space(4.0);
-                ui.label(RichText::new(texto).size(letra * 0.82).color(p.enlace));
-            }
         }
     }
 
@@ -341,17 +321,11 @@ impl LauncherApp {
             None => {}
         }
     }
-}
 
-enum Accion {
-    Abrir,
-    Fijar,
-    Info,
-    Desinstalar,
-}
-
-impl eframe::App for LauncherApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    /// Paneles, lista y ventanas de un fotograma.
+    ///
+    /// Va aparte de `eframe::App::ui` para poder probarlo sin un `Frame`.
+    fn marco(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if !self.tema_aplicado {
             nucleo::tema::aplicar_tema(&ctx, self.ajustes.tema, self.ajustes.mono);
@@ -366,6 +340,26 @@ impl eframe::App for LauncherApp {
         self.tenia_foco = foco;
 
         let p = self.paleta();
+        // El aviso vive en su propia barra inferior. Dentro del scroll quedaba
+        // debajo del borde y los fallos pasaban en silencio.
+        if let Some((texto, cuando)) = self.aviso.clone() {
+            if cuando.elapsed() > Duration::from_secs(4) {
+                self.aviso = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(250));
+                let letra = self.ajustes.letra;
+                egui::Panel::bottom("aviso")
+                    .frame(
+                        egui::Frame::NONE
+                            .fill(p.barra)
+                            .inner_margin(egui::Margin::symmetric(14, 10)),
+                    )
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(texto).size(letra * 0.82).color(p.enlace));
+                    });
+            }
+        }
+
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::NONE
@@ -377,6 +371,19 @@ impl eframe::App for LauncherApp {
             });
         self.ventana_menu(&ctx);
         self.ventana_app(&ctx);
+    }
+}
+
+enum Accion {
+    Abrir,
+    Fijar,
+    Info,
+    Desinstalar,
+}
+
+impl eframe::App for LauncherApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.marco(ui);
     }
 }
 
@@ -405,6 +412,67 @@ fn fila_app(
         );
     }
     resp
+}
+
+/// Una fila del listado: un encabezado de sección, una app o el aviso de
+/// lista vacía.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fila {
+    Encabezado(FilaEncabezado),
+    /// Índice dentro de la lista de apps.
+    App(usize),
+    /// No quedó ninguna app que pintar.
+    Vacio,
+}
+
+/// Encabezados de sección de la lista.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilaEncabezado {
+    Fijadas,
+    Todas { total: usize },
+}
+
+/// Filas que se pintan: las fijadas primero, en el orden guardado, y después
+/// todas las que pasan el filtro. Una sola lista para un solo scroll.
+pub fn filas(apps: &[App], indices: &[usize], favoritos: &[String]) -> Vec<Fila> {
+    let mut fijadas: Vec<usize> = Vec::new();
+    for paquete in favoritos {
+        if let Some(i) = apps.iter().position(|a| &a.paquete == paquete)
+            && !fijadas.contains(&i)
+        {
+            fijadas.push(i);
+        }
+    }
+    let mut filas = Vec::with_capacity(fijadas.len() + indices.len() + 2);
+    if !fijadas.is_empty() {
+        filas.push(Fila::Encabezado(FilaEncabezado::Fijadas));
+        filas.extend(fijadas.into_iter().map(Fila::App));
+    }
+    filas.push(Fila::Encabezado(FilaEncabezado::Todas {
+        total: indices.len(),
+    }));
+    if indices.is_empty() {
+        filas.push(Fila::Vacio);
+    } else {
+        filas.extend(indices.iter().copied().map(Fila::App));
+    }
+    filas
+}
+
+/// Una fila de encabezado, de la misma altura que las de apps para que
+/// `show_rows` mida bien las visibles.
+fn fila_encabezado(ui: &mut egui::Ui, texto: &str, letra: f32, p: &Paleta) {
+    let alto = letra * 2.3;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), alto), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().text(
+            rect.left_center() + Vec2::new(6.0, 0.0),
+            Align2::LEFT_CENTER,
+            texto,
+            FontId::proportional(letra * 0.78),
+            p.tenue,
+        );
+    }
 }
 
 /// Clave de orden y búsqueda: minúsculas y sin tildes («Ñ» y «ñ» juntas).
@@ -475,54 +543,171 @@ mod tests {
         assert!(filtrar(&a, "zzz").is_empty());
     }
 
+    fn entrada(w: f32, h: f32) -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                Vec2::new(w, h),
+            )),
+            ..Default::default()
+        }
+    }
+
+    fn pintar(app: &mut LauncherApp, w: f32, h: f32) -> egui::FullOutput {
+        let ctx = egui::Context::default();
+        let mut salida = ctx.run_ui(entrada(w, h), |ui| app.marco(ui));
+        salida.textures_delta.clear();
+        salida
+    }
+
+    #[test]
+    fn fijadas_van_primero_y_en_su_orden() {
+        let a = apps();
+        let indices = filtrar(&a, "");
+        let favoritos = vec!["org.b".to_string(), "org.a".to_string()];
+        let f = filas(&a, &indices, &favoritos);
+        assert_eq!(
+            f,
+            vec![
+                Fila::Encabezado(FilaEncabezado::Fijadas),
+                Fila::App(1),
+                Fila::App(0),
+                Fila::Encabezado(FilaEncabezado::Todas { total: 3 }),
+                Fila::App(0),
+                Fila::App(1),
+                Fila::App(2),
+            ]
+        );
+    }
+
+    #[test]
+    fn fijadas_inexistentes_o_repetidas_se_ignoran() {
+        let a = apps();
+        let indices = filtrar(&a, "");
+        let f = filas(
+            &a,
+            &indices,
+            &["org.noexiste".into(), "org.c".into(), "org.c".into()],
+        );
+        assert_eq!(f[0], Fila::Encabezado(FilaEncabezado::Fijadas));
+        assert_eq!(f[1], Fila::App(2));
+        assert_eq!(f[2], Fila::Encabezado(FilaEncabezado::Todas { total: 3 }));
+        // Sin fijadas válidas no hay encabezado «Fijadas».
+        let sin = filas(&a, &indices, &["org.noexiste".into()]);
+        assert_eq!(sin[0], Fila::Encabezado(FilaEncabezado::Todas { total: 3 }));
+    }
+
+    #[test]
+    fn muchas_fijadas_no_quedan_fuera_de_la_lista() {
+        let mut a = apps();
+        for i in 0..12 {
+            a.push(App {
+                nombre: format!("App {i:02}"),
+                paquete: format!("org.x{i}"),
+                actividad: "X".into(),
+            });
+        }
+        let favoritos: Vec<String> = a.iter().map(|x| x.paquete.clone()).collect();
+        let indices: Vec<usize> = (0..a.len()).collect();
+        let f = filas(&a, &indices, &favoritos);
+        // 1 encabezado + 15 fijadas + 1 encabezado + 15 apps.
+        assert_eq!(f.len(), 32);
+        assert_eq!(f[0], Fila::Encabezado(FilaEncabezado::Fijadas));
+        assert_eq!(f[16], Fila::Encabezado(FilaEncabezado::Todas { total: 15 }));
+        assert_eq!(f[31], Fila::App(14));
+        // Y se pinta sin pánico a la letra más grande.
+        let mut app = LauncherApp::desde_ajustes(
+            Ajustes {
+                letra: 32.0,
+                favoritos,
+                ..Default::default()
+            },
+            a,
+        );
+        pintar(&mut app, 360.0, 760.0);
+    }
+
+    #[test]
+    fn filtro_no_esconde_las_fijadas_y_vacio_se_avisa() {
+        let a = apps();
+        let indices = filtrar(&a, "cam");
+        let f = filas(&a, &indices, &["org.b".into()]);
+        assert_eq!(
+            f,
+            vec![
+                Fila::Encabezado(FilaEncabezado::Fijadas),
+                Fila::App(1),
+                Fila::Encabezado(FilaEncabezado::Todas { total: 1 }),
+                Fila::App(0),
+            ]
+        );
+        let vacio = filas(&a, &filtrar(&a, "zzz"), &[]);
+        assert_eq!(
+            vacio,
+            vec![
+                Fila::Encabezado(FilaEncabezado::Todas { total: 0 }),
+                Fila::Vacio,
+            ]
+        );
+    }
+
     #[test]
     fn pinta_la_pantalla_sin_panico() {
-        let ajustes = Ajustes::default();
-        let mut app = LauncherApp::desde_ajustes(ajustes, apps());
-        let ctx = egui::Context::default();
+        let mut app = LauncherApp::desde_ajustes(Ajustes::default(), apps());
         for _ in 0..2 {
-            let mut salida = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::pos2(0.0, 0.0),
-                        Vec2::new(360.0, 760.0),
-                    )),
-                    ..Default::default()
-                },
-                |ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        app.contenido(ui);
-                    });
-                },
-            );
-            salida.textures_delta.clear();
+            pintar(&mut app, 360.0, 760.0);
         }
     }
 
     #[test]
     fn pinta_con_la_letra_mas_grande_y_filtro() {
-        let ajustes = Ajustes {
-            letra: 32.0,
-            mono: true,
-            ..Default::default()
-        };
-        let mut app = LauncherApp::desde_ajustes(ajustes, apps());
-        app.filtro = "no".into();
-        let ctx = egui::Context::default();
-        let mut salida = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::pos2(0.0, 0.0),
-                    Vec2::new(360.0, 740.0),
-                )),
+        let mut app = LauncherApp::desde_ajustes(
+            Ajustes {
+                letra: 32.0,
+                mono: true,
                 ..Default::default()
             },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    app.contenido(ui);
-                });
-            },
+            apps(),
         );
-        salida.textures_delta.clear();
+        app.filtro = "no".into();
+        pintar(&mut app, 360.0, 740.0);
+        app.filtro = "zzz".into();
+        pintar(&mut app, 360.0, 740.0);
+    }
+
+    #[test]
+    fn el_aviso_se_ve_dentro_de_la_pantalla() {
+        let mut app = LauncherApp::desde_ajustes(Ajustes::default(), apps());
+        app.avisar("No pude abrir Cámara: prueba");
+        let alto = 760.0;
+        let salida = pintar(&mut app, 360.0, alto);
+        let mut visto = false;
+        for cs in &salida.shapes {
+            if let egui::epaint::Shape::Text(t) = &cs.shape
+                && t.galley.text().contains("No pude abrir")
+            {
+                visto = true;
+                let caja = egui::Rect::from_min_size(t.pos, t.galley.size());
+                assert!(caja.max.y <= alto, "el aviso se sale por abajo: {caja:?}");
+                assert!(caja.min.y >= 0.0, "el aviso se sale por arriba: {caja:?}");
+                assert!(
+                    cs.clip_rect.contains_rect(caja),
+                    "el aviso queda recortado: {caja:?} fuera de {:?}",
+                    cs.clip_rect
+                );
+            }
+        }
+        assert!(visto, "no se pintó el aviso");
+    }
+
+    #[test]
+    fn el_aviso_caduca_solo() {
+        let mut app = LauncherApp::desde_ajustes(Ajustes::default(), apps());
+        app.aviso = Some((
+            "Error viejo".into(),
+            Instant::now() - Duration::from_secs(5),
+        ));
+        pintar(&mut app, 360.0, 760.0);
+        assert!(app.aviso.is_none(), "el aviso caducado debería desaparecer");
     }
 }

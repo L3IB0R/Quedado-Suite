@@ -10,18 +10,30 @@ núcleo de la suite (`nucleo`) y, cuando lee páginas, el lector (`lector`).
 
 | App | Paquete | Estado |
 | --- | --- | --- |
-| **Quedado Launcher** | `com.akaomi.quedado.launcher` | 0.1.0 — pantalla de inicio en texto puro |
+| **Quedado Launcher** | `com.akaomi.quedado.launcher` | 0.1.1 — pantalla de inicio en texto puro |
 | Teclado | — | idea, prueba de concepto pendiente |
 | Mensajes / Teléfono | — | idea |
 
 ### Quedado Launcher
 
 - Lista de apps en **texto puro**: sin iconos, sin widgets, sin pantalla de recientes.
-- **Buscador** inmediato (opcional), **fijadas** arriba y apertura con un toque.
+- **Buscador** inmediato (opcional), **fijadas** arriba (en un solo scroll con la
+  lista, así nunca se comen el espacio de «Todas») y apertura con un toque.
 - Pulsación larga: abrir, fijar, información de la app, desinstalar.
+- Los errores se muestran en una **barra inferior fija**, visible aunque la lista
+  ocupe toda la pantalla.
+- Al volver de otra app **refresca la lista** sola (instalar o desinstalar se nota
+  sin reiniciar).
 - Seis temas con contraste AA, letra de 13 a 32 pt, monoespaciada.
+- Icono adaptativo propio (tres renglones de texto sobre fondo oscuro).
 - Solo pide lo justo: `<queries>` del manifiesto, sin permisos peligrosos.
 - Se puede usar como pantalla de inicio (HOME) además de como app normal.
+
+**RAM honesta:** ~130 MB PSS recién abierto en el TECNO (el launcher del sistema,
+~279 MB). De eso, ~82 MB son superficies gráficas del driver EGL (tres búferes de
+1080×2460), no código de la app: recortar glifos o fuentes ahorra pocos MB. Lo que
+sí baja de verdad es no pintar filas invisibles (`show_rows`) y refrescar solo al
+volver al foco.
 
 ## Estructura
 
