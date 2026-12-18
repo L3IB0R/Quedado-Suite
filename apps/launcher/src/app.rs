@@ -18,6 +18,8 @@ pub struct LauncherApp {
     menu: bool,
     /// App elegida con pulsación larga (menú de acciones).
     elegida: Option<App>,
+    /// La ventana de la app está pidiendo confirmación para desinstalar.
+    confirmar_desinstalar: bool,
     tenia_foco: bool,
 }
 
@@ -39,6 +41,7 @@ impl LauncherApp {
             tema_aplicado: false,
             menu: false,
             elegida: None,
+            confirmar_desinstalar: false,
             // La lista ya viene cargada de `new`: el primer foco no es una
             // vuelta de otra app, así que no hace falta volver a listar.
             tenia_foco: true,
@@ -159,6 +162,7 @@ impl LauncherApp {
         }
         if let Some(i) = a_elegir {
             self.elegida = Some(self.apps[i].clone());
+            self.confirmar_desinstalar = false;
         }
     }
 
@@ -226,6 +230,20 @@ impl LauncherApp {
                 {
                     cambio = true;
                 }
+                if ui
+                    .checkbox(
+                        &mut self.ajustes.mostrar_desinstalar,
+                        "Permitir desinstalar desde el menú",
+                    )
+                    .changed()
+                {
+                    cambio = true;
+                }
+                ui.label(
+                    RichText::new("Pide confirmación aquí y en el sistema.")
+                        .size(11.5)
+                        .color(p.tenue),
+                );
                 ui.add_space(8.0);
                 ui.separator();
                 if ui.button("Actualizar lista de apps").clicked() {
@@ -257,10 +275,13 @@ impl LauncherApp {
 
     fn ventana_app(&mut self, ctx: &egui::Context) {
         let Some(app) = self.elegida.clone() else {
+            self.confirmar_desinstalar = false;
             return;
         };
         let p = self.paleta();
         let fijada = self.ajustes.fijada(&app.paquete);
+        let confirmando = self.confirmar_desinstalar;
+        let mostrar_desinstalar = self.ajustes.mostrar_desinstalar;
         let mut abierto = true;
         let mut accion = None;
         egui::Window::new(app.nombre.clone())
@@ -270,55 +291,104 @@ impl LauncherApp {
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.set_min_width(240.0);
-                if ui.button("Abrir").clicked() {
-                    accion = Some(Accion::Abrir);
-                }
-                if ui
-                    .button(if fijada {
-                        "Quitar de fijadas"
-                    } else {
-                        "Fijar arriba"
-                    })
-                    .clicked()
-                {
-                    accion = Some(Accion::Fijar);
-                }
-                if ui.button("Información de la app").clicked() {
-                    accion = Some(Accion::Info);
-                }
-                let desinstalar = egui::Button::new(RichText::new("Desinstalar").color(p.enlace));
-                if ui.add(desinstalar).clicked() {
-                    accion = Some(Accion::Desinstalar);
+                if confirmando {
+                    // Segunda puerta, dentro de la app: el diálogo del
+                    // sistema que viene después es la tercera.
+                    ui.label(
+                        RichText::new(format!("¿Desinstalar «{}»?", app.nombre))
+                            .size(16.0)
+                            .color(p.texto),
+                    );
+                    ui.add_space(4.0);
+                    let si = egui::Button::new(RichText::new("Sí, desinstalar").color(p.enlace));
+                    if ui.add(si).clicked() {
+                        accion = Some(Accion::ConfirmarDesinstalar);
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        accion = Some(Accion::CancelarDesinstalar);
+                    }
+                } else {
+                    if ui.button("Abrir").clicked() {
+                        accion = Some(Accion::Abrir);
+                    }
+                    if ui
+                        .button(if fijada {
+                            "Quitar de fijadas"
+                        } else {
+                            "Fijar arriba"
+                        })
+                        .clicked()
+                    {
+                        accion = Some(Accion::Fijar);
+                    }
+                    if ui.button("Información de la app").clicked() {
+                        accion = Some(Accion::Info);
+                    }
+                    // Oculto salvo que se permita en Menú: un roce no debe
+                    // ofrecer la puerta de desinstalar.
+                    if mostrar_desinstalar {
+                        ui.add_space(6.0);
+                        let desinstalar =
+                            egui::Button::new(RichText::new("Desinstalar").color(p.enlace));
+                        if ui.add(desinstalar).clicked() {
+                            accion = Some(Accion::PedirDesinstalar);
+                        }
+                    }
                 }
                 ui.add_space(4.0);
                 ui.label(RichText::new(&app.paquete).size(11.5).color(p.tenue));
             });
         if !abierto {
-            self.elegida = None;
+            self.cerrar_ventana();
             return;
         }
+        if let Some(accion) = accion {
+            self.ejecutar_accion(&app, accion);
+        }
+    }
+
+    fn cerrar_ventana(&mut self) {
+        self.elegida = None;
+        self.confirmar_desinstalar = false;
+    }
+
+    /// Aplica la acción elegida en la ventana de una app. Separado de la
+    /// interfaz para poder probar las transiciones sin teléfono.
+    fn ejecutar_accion(&mut self, app: &App, accion: Accion) {
         match accion {
-            Some(Accion::Abrir) => {
-                self.elegida = None;
-                self.abrir(&app);
+            Accion::Abrir => {
+                self.cerrar_ventana();
+                self.abrir(app);
             }
-            Some(Accion::Fijar) => {
+            Accion::Fijar => {
                 self.ajustes.alternar_fijada(&app.paquete);
                 self.ajustes.guardar();
             }
-            Some(Accion::Info) => {
-                self.elegida = None;
-                if let Err(e) = android::info_app(&app) {
+            Accion::Info => {
+                self.cerrar_ventana();
+                if let Err(e) = android::info_app(app) {
                     self.avisar(format!("Información: {e}"));
                 }
             }
-            Some(Accion::Desinstalar) => {
-                self.elegida = None;
-                if let Err(e) = android::desinstalar_app(&app) {
-                    self.avisar(format!("Desinstalar: {e}"));
+            Accion::PedirDesinstalar => {
+                // Sin el permiso en Menú no se entra en confirmación.
+                if self.ajustes.mostrar_desinstalar {
+                    self.confirmar_desinstalar = true;
                 }
             }
-            None => {}
+            Accion::CancelarDesinstalar => {
+                self.confirmar_desinstalar = false;
+            }
+            Accion::ConfirmarDesinstalar => {
+                // Único camino que llama al sistema: exige el ajuste activo
+                // y la confirmación propia (que se limpia al cerrar).
+                if self.confirmar_desinstalar && self.ajustes.mostrar_desinstalar {
+                    self.cerrar_ventana();
+                    if let Err(e) = android::desinstalar_app(app) {
+                        self.avisar(format!("Desinstalar: {e}"));
+                    }
+                }
+            }
         }
     }
 
@@ -378,7 +448,9 @@ enum Accion {
     Abrir,
     Fijar,
     Info,
-    Desinstalar,
+    PedirDesinstalar,
+    CancelarDesinstalar,
+    ConfirmarDesinstalar,
 }
 
 impl eframe::App for LauncherApp {
@@ -553,8 +625,14 @@ mod tests {
         }
     }
 
+    /// Pinta dos fotogramas con el mismo contexto (las ventanas de egui
+    /// terminan de colocarse en el segundo) y devuelve el último.
     fn pintar(app: &mut LauncherApp, w: f32, h: f32) -> egui::FullOutput {
         let ctx = egui::Context::default();
+        for _ in 0..2 {
+            let mut salida = ctx.run_ui(entrada(w, h), |ui| app.marco(ui));
+            salida.textures_delta.clear();
+        }
         let mut salida = ctx.run_ui(entrada(w, h), |ui| app.marco(ui));
         salida.textures_delta.clear();
         salida
@@ -709,5 +787,123 @@ mod tests {
         ));
         pintar(&mut app, 360.0, 760.0);
         assert!(app.aviso.is_none(), "el aviso caducado debería desaparecer");
+    }
+
+    fn hay_texto(salida: &egui::FullOutput, buscado: &str) -> bool {
+        salida.shapes.iter().any(|cs| {
+            matches!(&cs.shape, egui::epaint::Shape::Text(t) if t.galley.text().contains(buscado))
+        })
+    }
+
+    #[test]
+    fn desinstalar_solo_se_dibuja_si_se_permite_en_ajustes() {
+        let a = apps();
+        let mut app = LauncherApp::desde_ajustes(Ajustes::default(), a.clone());
+        app.elegida = Some(a[0].clone());
+        let salida = pintar(&mut app, 360.0, 760.0);
+        assert!(hay_texto(&salida, "Abrir"));
+        assert!(hay_texto(&salida, "Información de la app"));
+        assert!(
+            !hay_texto(&salida, "Desinstalar"),
+            "con el ajuste apagado no debe ofrecerse Desinstalar"
+        );
+
+        app.ajustes.mostrar_desinstalar = true;
+        let salida = pintar(&mut app, 360.0, 760.0);
+        assert!(hay_texto(&salida, "Desinstalar"));
+        assert!(
+            !hay_texto(&salida, "¿Desinstalar"),
+            "aún no pide confirmación"
+        );
+    }
+
+    #[test]
+    fn la_confirmacion_solo_muestra_si_y_cancelar() {
+        let a = apps();
+        let mut app = LauncherApp::desde_ajustes(
+            Ajustes {
+                mostrar_desinstalar: true,
+                ..Default::default()
+            },
+            a.clone(),
+        );
+        app.elegida = Some(a[0].clone());
+        app.ejecutar_accion(&a[0], Accion::PedirDesinstalar);
+        assert!(app.confirmar_desinstalar);
+        assert!(app.elegida.is_some(), "pedir no cierra la ventana");
+        assert!(app.aviso.is_none(), "pedir no llama al sistema");
+
+        let salida = pintar(&mut app, 360.0, 760.0);
+        assert!(hay_texto(&salida, "¿Desinstalar «Cámara»?"));
+        assert!(hay_texto(&salida, "Sí, desinstalar"));
+        assert!(hay_texto(&salida, "Cancelar"));
+        assert!(!hay_texto(&salida, "Abrir"));
+        assert!(!hay_texto(&salida, "Información de la app"));
+        assert!(!hay_texto(&salida, "Fijar arriba"));
+    }
+
+    #[test]
+    fn transiciones_de_desinstalar() {
+        let camera = apps()[0].clone();
+
+        // Con el ajuste apagado, ni pedir ni forzar confirmar hacen nada.
+        let mut app = LauncherApp::desde_ajustes(Ajustes::default(), apps());
+        app.elegida = Some(camera.clone());
+        app.ejecutar_accion(&camera, Accion::PedirDesinstalar);
+        assert!(!app.confirmar_desinstalar);
+        assert!(app.elegida.is_some());
+        app.ejecutar_accion(&camera, Accion::ConfirmarDesinstalar);
+        assert!(app.elegida.is_some());
+        assert!(app.aviso.is_none());
+
+        // Con el ajuste encendido: pedir abre la confirmación sin cerrar.
+        app.ajustes.mostrar_desinstalar = true;
+        app.ejecutar_accion(&camera, Accion::PedirDesinstalar);
+        assert!(app.confirmar_desinstalar);
+        assert!(app.elegida.is_some());
+        assert!(app.aviso.is_none());
+
+        // Cancelar vuelve al menú normal, sin cerrar.
+        app.ejecutar_accion(&camera, Accion::CancelarDesinstalar);
+        assert!(!app.confirmar_desinstalar);
+        assert!(app.elegida.is_some());
+
+        // Confirmar sin haber pedido confirmación no hace nada.
+        app.ejecutar_accion(&camera, Accion::ConfirmarDesinstalar);
+        assert!(app.elegida.is_some());
+        assert!(app.aviso.is_none());
+
+        // Pedir y confirmar: cierra la ventana y llama a Android.
+        // En escritorio esa llamada falla y deja el aviso, que es la prueba
+        // de que el único camino que dispara la desinstalación es este.
+        app.ejecutar_accion(&camera, Accion::PedirDesinstalar);
+        app.ejecutar_accion(&camera, Accion::ConfirmarDesinstalar);
+        assert!(!app.confirmar_desinstalar);
+        assert!(app.elegida.is_none());
+        let (texto, _) = app
+            .aviso
+            .clone()
+            .expect("en escritorio debe avisar del fallo");
+        assert!(texto.starts_with("Desinstalar:"), "{texto}");
+    }
+
+    #[test]
+    fn cerrar_la_ventana_cancela_la_confirmacion() {
+        let mut app = LauncherApp::desde_ajustes(
+            Ajustes {
+                mostrar_desinstalar: true,
+                ..Default::default()
+            },
+            apps(),
+        );
+        app.elegida = Some(apps()[1].clone());
+        app.confirmar_desinstalar = true;
+        app.cerrar_ventana();
+        assert!(!app.confirmar_desinstalar);
+        assert!(app.elegida.is_none());
+
+        // Y volver a abrir el menú de otra app tampoco arrastra la confirmación.
+        app.elegida = Some(apps()[0].clone());
+        assert!(!app.confirmar_desinstalar);
     }
 }

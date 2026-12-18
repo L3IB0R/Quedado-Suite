@@ -10,7 +10,7 @@ núcleo de la suite (`nucleo`) y, cuando lee páginas, el lector (`lector`).
 
 | App | Paquete | Estado |
 | --- | --- | --- |
-| **Quedado Launcher** | `com.akaomi.quedado.launcher` | 0.1.1 — pantalla de inicio en texto puro |
+| **Quedado Launcher** | `com.akaomi.quedado.launcher` | 0.1.2 — pantalla de inicio en texto puro |
 | Teclado | — | idea, prueba de concepto pendiente |
 | Mensajes / Teléfono | — | idea |
 
@@ -19,7 +19,9 @@ núcleo de la suite (`nucleo`) y, cuando lee páginas, el lector (`lector`).
 - Lista de apps en **texto puro**: sin iconos, sin widgets, sin pantalla de recientes.
 - **Buscador** inmediato (opcional), **fijadas** arriba (en un solo scroll con la
   lista, así nunca se comen el espacio de «Todas») y apertura con un toque.
-- Pulsación larga: abrir, fijar, información de la app, desinstalar.
+- Pulsación larga: abrir, fijar e información de la app. El botón **Desinstalar**
+  está oculto por defecto; se permite desde Menú y, entonces, pide confirmación
+  dentro de la app antes del diálogo del sistema.
 - Los errores se muestran en una **barra inferior fija**, visible aunque la lista
   ocupe toda la pantalla.
 - Al volver de otra app **refresca la lista** sola (instalar o desinstalar se nota
@@ -34,6 +36,13 @@ núcleo de la suite (`nucleo`) y, cuando lee páginas, el lector (`lector`).
 1080×2460), no código de la app: recortar glifos o fuentes ahorra pocos MB. Lo que
 sí baja de verdad es no pintar filas invisibles (`show_rows`) y refrescar solo al
 volver al foco.
+
+## Pruebas
+
+`cargo test --workspace` ejecuta 29 pruebas (19 del launcher, 3 del núcleo y 7 del
+lector). La interfaz del launcher se prueba sin teléfono pintando fotogramas en un
+`egui::Context` real: textos visibles, confirmación de desinstalar y aviso dentro
+de pantalla.
 
 ## Estructura
 

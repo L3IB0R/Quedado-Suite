@@ -13,6 +13,9 @@ pub struct Ajustes {
     pub mono: bool,
     /// Mostrar el buscador encima de la lista.
     pub busqueda: bool,
+    /// Ofrecer «Desinstalar» en el menú de cada app (apagado por defecto:
+    /// primero se pide confirmación en la app y luego pregunta el sistema).
+    pub mostrar_desinstalar: bool,
     /// Paquetes fijados arriba, en orden.
     pub favoritos: Vec<String>,
 }
@@ -24,6 +27,7 @@ impl Default for Ajustes {
             letra: 17.0,
             mono: false,
             busqueda: true,
+            mostrar_desinstalar: false,
             favoritos: Vec::new(),
         }
     }
@@ -83,6 +87,28 @@ mod tests {
         assert_eq!(a, Ajustes::default());
         let a = Ajustes::desde_json("esto no es json");
         assert_eq!(a, Ajustes::default());
+    }
+
+    #[test]
+    fn desinstalar_apagado_por_defecto_y_compatible_con_ajustes_viejos() {
+        assert!(!Ajustes::default().mostrar_desinstalar);
+        // Un ajustes.json de la 0.1.1 (sin el campo) debe leerlo apagado.
+        let viejo =
+            r#"{"tema":"sepia","letra":17.0,"mono":false,"busqueda":true,"favoritos":["org.a"]}"#;
+        let a = Ajustes::desde_json(viejo);
+        assert!(!a.mostrar_desinstalar);
+        assert_eq!(a.tema, Tema::Sepia);
+        assert!(a.fijada("org.a"));
+    }
+
+    #[test]
+    fn desinstalar_ida_y_vuelta() {
+        let a = Ajustes {
+            mostrar_desinstalar: true,
+            ..Default::default()
+        };
+        let texto = serde_json::to_string(&a).unwrap();
+        assert!(Ajustes::desde_json(&texto).mostrar_desinstalar);
     }
 
     #[test]
